@@ -1,205 +1,63 @@
-# Influence de la fonction d'activation sur les performances d'un réseau de neurones
+# ReLU vs GELU: does the activation function matter?
 
-On s'est intéressé dans ce projet à la question de l'incidence du choix de la fonction d'activation d'un réseau de neurones sur ses performances. 
+96 training runs on four tasks, compared in pairs: each GELU run has a ReLU twin with the same data split, seed, batch size and batch-norm setting. PyTorch.
 
-Parmi les nombreuses manières de caractériser la performance d'un modèle d'apprentissage, nous nous sommes penchés sur trois critères:
+**Short answer:** not much, except in one regime. With large batches and no batch norm, the beverage-price network trained with GELU ended with a test error 13 to 102 times higher than its ReLU twin.
 
-* La tendance à l'*overfitting*, ici mesurée d'une part par la différence entre la valeur finale de la fonction de perte sur les jeux de données d'entraînement et de validation, et d'autre part par la remontée éventuelle de la valeur de la fonction de perte au cours de la validation.
-* L'erreur moyenne de prédiction sur le jeu de données de test.
-* La vitesse de convergence du réseau, mesurée ici par le nombre d'époques moyen nécessaire pour que la fonction de perte atteigne son minimum sur le jeu de données de validation.
+![Test loss ratio for each pair](plots/paired_comparison.png)
 
-## 1. Méthodologie
+*Each dot is one pair. The diamond is the geometric mean with a 95% bootstrap interval. Left of 1, GELU is better.*
 
-Afin de réduire la complexité du problème et le nombre de tests, nous nous sommes limités à deux fonctions d'activation d'usage courant, à savoir la fonction $$\mathrm{ReLU}: x \mapsto \max(0, x)$$ et la fonction $$\mathrm{GELU}: x \mapsto \frac{x}{\sqrt{2\pi}}\int_{-\infty}^x e^{-t^2/2}dt.$$
+## Results
 
-Par ailleurs, afin de diminuer le risque de mesurer des effets liés aux modèles, nous avons comparé ces fonctions d'activation sur plusieurs architectures de réseaux de neurones que nous détaillerons plus loin, destinées à résoudre des problèmes de natures différentes.
+Test loss, GELU divided by ReLU, 12 pairs per task:
 
-Pour chaque architecture, nous avons fait varier les tailles de *batches* (entre 64 et 2048), c'est-à-dire le nombre d'échantillons testés avant la mise à jour des poids du réseau, la valeur de la graine du générateur aléatoire (entre 1, 2, et 3), ainsi que la présence ou non de *batch-normalization*.
+| Task | Model | Ratio | 95% interval | GELU better | p (Wilcoxon) |
+|---|---|---|---|---|---|
+| Beverage order price | MLP | 2.10 | 0.88 to 5.74 | 5 / 12 | 0.38 |
+| Exam scores | MLP | 0.986 | 0.975 to 0.995 | 9 / 12 | 0.016 |
+| MNIST | CNN | 0.957 | 0.859 to 1.058 | 5 / 12 | 0.73 |
+| Food price inflation | LSTM | 1.023 | 0.982 to 1.053 | 1 / 12 | 0.034 |
 
-Chaque architecture a été entraînée sur un nombre fixé (généralement 100) d'*epochs* pour chaque combinaison des paramètres (taille de *batches*, graine, fonction d'activation, batch-normalization), pour un total de 24 entraînements par modèle. 
+- **No average winner.** The two small p-values point in opposite directions, and neither survives a correction for four tests (threshold 0.0125).
+- **The average hides an interaction.** On the beverage task, at batch size 2048 without batch norm, test MSE is 30 to 37 with ReLU and 380 to 3,219 with GELU, for all three seeds. At batch size 64 without batch norm, GELU is the better one for all three seeds. With batch norm the gap disappears.
+- **GELU does not overfit more.** The rise of the validation loss after its best epoch is not distinguishable between the two on any task once the number of tests is taken into account.
+- **MNIST accuracy** is 99.42% for ReLU and 99.47% for GELU.
 
-## 2. Description des problèmes et architectures de test
+## Limits
 
-On a comparé nos fonctions d'activation sur cinq réseaux différents:
-* Deux réseaux denses effectuant des tâches de régression
-* Deux réseaux convolutionnels effectuant des tâches de classification d'images
-* Un réseau récurrent LSTM effectuant une tâche de régression.
+- Three seeds per configuration. The 12 pairs of a task share three data splits, so the intervals are optimistic.
+- The LSTM does not learn the inflation task: in most runs the validation loss is lowest in the first few epochs. That row compares two models that both fail.
+- The beverage price is a known formula (units × price × (1 − discount)), so that task measures function approximation, not prediction.
+- Models are evaluated at the last epoch, not at the best validation epoch.
+- A fifth task (Animals-10 images) was implemented but not run for lack of compute.
 
-### 2.1 Prédiction du prix de commandes de boissons
+## Setup
 
-Dans cette tâche de régression, on tente de prédire le prix d'une commande de boissons en fonction d'un certain nombre de ses attributs (prix unitaire, réduction, nombre d'unités de la commande) en se basant sur la base de données suivante: https://www.kaggle.com/datasets/sebastianwillmann/beverage-sales. L'exemple est quelque peu artificiel puisque la quantité à prédire est une fonction explicite (quoique non linéaire) des attributs en question: prix total = (nombre d'unités) * (prix unitaire) * (1-réduction), mais on peut l'interpréter comme une tentative d'approcher cette fonction par un réseau de neurones.
+| Task | Architecture | Batch sizes | Epochs |
+|---|---|---|---|
+| [Beverage order price](https://www.kaggle.com/datasets/sebastianwillmann/beverage-sales) | dense 64, 32 | 64, 2048 | 100 |
+| [Exam scores](https://www.kaggle.com/datasets/minahilfatima12328/performance-trends-in-education/data) | dense 128, 64, 32 | 32, 1024 | 100 |
+| [MNIST](https://www.kaggle.com/datasets/hojjatk/mnist-dataset) | 4 conv layers, dense 256, 128 | 64, 1024 | 40 |
+| [Food price inflation](https://www.kaggle.com/datasets/umitka/food-price-inflation/data) | 2-layer LSTM (64), dense head | 32, 1024 | 100 |
 
-On utilise ici un réseau dense à deux couches cachées (avec en sortie de chaque couche la fonction d'activation choisie):
-* Une première couche à 64 neurones
-* Une seconde couche à 32 neurones
-* Une couche de sortie à un unique neurone.
+All runs use Adam with a learning rate of 0.001, seeds 1 to 3, with and without batch norm.
 
+## Reproduce
 
-### 2.2 Prédiction des notes d'examens d'une cohorte d'étudiants
+```bash
+pip install -r requirements.txt
+python compare.py        # table and figure above, from the saved histories
+pytest
+```
 
-Dans cette tâche de régression, on tente de prédire la note finale d'étudiants à un examen en fonction d'une collection de données qualitatives (genre, qualité d'enseignement, accompagnement parental, handicap, etc.) et quantitatives (notes précédentes, nombre d'heures d'études durant le semestre, nombre d'heures de sommeil, etc.) en se basant sur la base de données suivante: https://www.kaggle.com/datasets/minahilfatima12328/performance-trends-in-education/data.
+The training histories are in `results/`. To train again, run `model_training.ipynb` (needs the Kaggle CLI for the data).
 
-On utilise pour ce faire un réseau dense à trois couches cachées:
-* Une première couche à 128 neurones
-* Une seconde couche à 64 neurones
-* Une troisième couche à 32 neurones
-* Une couche de sortie à un unique neurone.
+| Path | Content |
+|---|---|
+| `compare.py` | paired analysis |
+| `model_training.ipynb` | training grid |
+| `results_visualization.ipynb` | loss curves and box plots, saved in `plots/` |
+| `brevage_sales.py`, `student_performance.py`, `mnist.py`, `food_price.py`, `animal10.py` | preprocessing and model for each task |
 
-
-### 2.3 Classification des images du dataset *MNIST*
-
-Dans cette tâche de classification, on tente de reconnaître les chiffres écrits à la main dans les images du célèbre jeu de données *MNIST* (https://www.kaggle.com/datasets/hojjatk/mnist-dataset).
-
-On utilise pour ce faire une architecture constituée d'un réseau convolutionnel comportant:
-* Deux couches de convolution 2d comportant 64 filtres de taille 3x3 avec un *zero-padding* de 1
-* Une couche de *max pooling* 2x2 avec un *stride* de 2
-* Une couche de convolution 2d comportant 128 filtres de taille 3x3 avec un *zero-padding* de 1
-* Une couche de *max pooling* 2x2 avec un *stride* de 2
-
-suivi d'un réseau dense à deux couches cachées:
-* Une couche *Flatten*
-* Une couche cachée à 256 neurones
-* Une couche cachée à 128 neurones
-* Une couche de sortie à 10 neurones.
-
-On applique une régularisation par *dropout*.
-
-### 2.4 Classification d'images d'animaux
-
-Dans cette tâche, on tente d'assigner à des photos d'animaux réparties en 10 classes la classe à laquelle elles appartiennent, en s'appuyant sur la base de données suivante https://www.kaggle.com/datasets/alessiocorrado99/animals10.
-
-On utilise pour ce faire une architecture constituée d'un réseau convolutionnel comportant:
-* Trois blocs composés d'une couche de convolution 2d comportant 32, 64, puis 128 filtres de taille 3x3 avec un *zero-padding* de 1, suivie d'une couche de *max-pooling* 2x2 avec un *stride* de 2
-* Une couche d'*adaptive average pooling* de taille de sortie (1, 1)
-
-suivi d'un réseau dense à une couche cachée:
-* Une couche *Flatten*
-* Une couche cachée à 256 neurones
-* Une couche de sortie à 10 neurones.
-
-On applique une régularisation par *dropout*.
-
-
-### 2.5 Prédiction de l'évolution des prix de l'alimentation
-
-Dans cette tâche de régression, on tente de prédire les valeurs de l'inflation en fonction du pays et des valeurs passées en se basant sur la base de données suivante: https://www.kaggle.com/datasets/umitka/food-price-inflation/data
-
-Contrairement aux tâches précédentes, les données d'entrée ont subi un pré-traitement important pour enrichir l'information temporelle (feature engineering). Pour chaque pas de temps, le modèle reçoit non seulement la valeur brute, mais également :
-
-* Des variables calendaires encodées de manière cyclique (sinus et cosinus du jour de l'année, du mois et du jour de la semaine) pour capturer la saisonnalité.
-
-* Des valeurs retardées (lags) à différents intervalles (1 jour, 1 semaine, 1 mois).
-
-* Des statistiques glissantes (rolling statistics) sur différentes fenêtres (moyenne, écart-type, min/max sur 7, 14 et 30 jours).
-
-Les données sont structurées en fenêtres glissantes (sliding windows) d'une taille fixée (par défaut 20 pas de temps) pour prédire la valeur suivante.
-
-On utilise pour ce faire une architecture récurrente de type LSTM (Long Short-Term Memory), configurée comme suit :
-
-* Un bloc récurrent composé de 2 couches LSTM empilées (taille cachée de 64), permettant de capturer les dépendances temporelles à long terme. On ne conserve que l'état caché du dernier pas de temps de la séquence.
-
-* Un réseau dense (tête de régression) composé de trois couches linéaires :
-
-* Une couche transformant la sortie du LSTM (64 vers 64 neurones), suivie d'une normalisation (Batch Normalization optionnelle) et de la fonction d'activation.
-
-* Une couche intermédiaire réduisant la dimension (64 vers 32 neurones), suivie d'une normalisation et de la fonction d'activation.
-
-* Une couche de sortie linéaire à un unique neurone pour la prédiction finale.
-
-Afin de lutter contre le surapprentissage, une régularisation par dropout (avec un taux de 0.2) est appliquée entre les couches LSTM ainsi qu'après les fonctions d'activation des couches denses. L'initialisation des poids a été réalisée via les méthodes de Xavier (pour les couches linéaires) et orthogonale (pour les poids récurrents) afin de favoriser la convergence.
-
-## 3. Description des résultats obtenus
-
-On décrit dans la suite, pour chaque critère, les performances obtenues sur chacun des problèmes de test suivant la fonction d'activation. Du fait d'un temps d'entraînement prohibitif, nous n'avons pas pu obtenir les résultats du problème de classification d'images d'animaux.
-
-### 3.1 Vitesse de convergence
-
-On trace ci-dessous les courbes de la moyenne de la *validation loss* en fonction des époques.  Hormis sur le problème de prédiction de l'inflation (où le réseau n'apprend tout simplement pas, à en juger par les courbes de *validation loss*), les réseaux entraînés avec l'une et l'autre des fonctions d'activation ne présentent pas de différences notables de vitesse de convergence, définie encore une fois comme le nombre d'époques nécessaire pour que la *validation loss* atteigne son minimum.
-
-#### Prédiction du prix des commandes de boissons
-![Boissons](./plots/brevage_val_loss_curves.png)
-![Boissons](./plots/brevage_convergence_speed.png)
-#### Prédiction des notes d'examens
-![Notes](./plots/Student_val_loss_curves.png)
-![Notes](./plots/Student_convergence_speed.png)
-#### Classification des images MNIST
-![MNIST](./plots/MNIST_val_loss_curves.png)
-![MNIST](./plots/MNIST_convergence_speed.png)
-#### Prédiction de l'inflation
-![Inflation](./plots/Food_Price_val_loss_curves.png)
-![Inflation](./plots/Food_Price_convergence_speed.png)
-
-### 3.2 *Overfitting*
-
-On trace ci-dessous les box plots des scores d'overfitting, à savoir la différence entre la fonction perte finale sur le jeu d'apprentissage et le jeu de validation, et la remontée de la fonction de perte au cours de la validation. Bien que les deux fonctions soient relativement proches, on semble déceler une tendance plus grande à l'overfitting chez les réseaux munis de la fonction GELU.
-
-
-#### Prédiction du prix des commandes de boissons
-![Boissons](./plots/brevage_overfitting_score.png)
-![Boissons](./plots/brevage_generalization_gap.png)
-
-#### Prédiction des notes d'examens
-![Notes](./plots/Student_overfitting_score.png)
-![Notes](./plots/Student_generalization_gap.png)
-
-#### Classification des images MNIST
-![MNIST](./plots/MNIST_overfitting_score.png)
-![MNIST](./plots/MNIST_generalization_gap.png)
-
-#### Prédiction de l'inflation
-![Inflation](./plots/Food_Price_overfitting_score.png)
-![Inflation](./plots/Food_Price_generalization_gap.png)
-
-
-### 3.3 Erreur de prédiction sur le test
-
-On trace ci-dessous les box plots des moyennes des erreurs finales de prédiction sur les jeux de données de test, mesurée pour le problème de classification par l'entropie croisée et l'*accuracy*, et pour les tâches de régression par la *mean square error* et la *mean average error*. Il est encore une fois difficile de déceler une tendance.
-
-#### Prédiction du prix des commandes de boissons
-##### Erreur L1
-![Boissons](./plots/brevage_mae_mean_.png)
-![Boissons](./plots/brevage_mae_mean_by%20batch%20norm.png)
-![Boissons](./plots/brevage_mae_mean_by%20batch%20size.png)
-
-##### Erreur L2
-![Boissons](./plots/brevage_mse_mean_.png)
-![Boissons](./plots/brevage_mse_mean_by%20batch%20norm.png)
-![Boissons](./plots/brevage_mse_mean_by%20batch%20size.png)
-
-#### Prédiction des notes d'examens
-##### Erreur L1
-![Boissons](./plots/Student_mae_mean_.png)
-![Boissons](./plots/Student_mae_mean_by%20batch%20norm.png)
-![Boissons](./plots/Student_mae_mean_by%20batch%20size.png)
-
-##### Erreur L2
-![Boissons](./plots/Student_mse_mean_.png)
-![Boissons](./plots/Student_mse_mean_by%20batch%20norm.png)
-![Boissons](./plots/Student_mse_mean_by%20batch%20size.png)
-
-#### Classification des images MNIST
-##### Accuracy
-![Boissons](./plots/MNIST_accuracy_.png)
-![Boissons](./plots/MNIST_accuracy_by%20batch%20norm.png)
-![Boissons](./plots/MNIST_accuracy_by%20batch%20size.png)
-
-##### Cross-entropy
-![Boissons](./plots/MNIST_cross_entropy_.png)
-![Boissons](./plots/MNIST_cross_entropy_by%20batch%20norm.png)
-![Boissons](./plots/MNIST_cross_entropy_by%20batch%20size.png)
-
-#### Prédiction de l'inflation
-##### Erreur L1
-![Boissons](./plots/Food_Price_mae_mean_.png)
-![Boissons](./plots/Food_Price_mae_mean_by%20batch%20norm.png)
-![Boissons](./plots/Food_Price_mae_mean_by%20batch%20size.png)
-
-##### Erreur L2
-![Boissons](./plots/Food_Price_mse_mean_.png)
-![Boissons](./plots/Food_Price_mse_mean_by%20batch%20norm.png)
-![Boissons](./plots/Food_Price_mse_mean_by%20batch%20size.png)
-
-
-## 4. Conclusion
-
-Nos tests ne démontrent une tendance claire en termes de performance entre les réseaux munis de la fonction d'activation ReLU ou de la fonction GELU, les différences entre les résultats obtenus étant minimes et différant selon les problèmes traités. Il ne semble pas que le choix de fonction d'activation, au moins parmi ces deux exemples, soit un paramètre particulièrement important.
+Course project, December 2025, with [remi2507](https://github.com/remi2507).
